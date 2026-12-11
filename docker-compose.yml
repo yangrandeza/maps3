@@ -1,0 +1,38 @@
+# Maps3. From this directory: docker compose up -d
+
+services:
+  maps3:
+    build: ./backend
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      PORT: "8080"
+      DATA_DIR: /data
+      MAPS3_PASSWORD: ${MAPS3_PASSWORD:-}
+      TILE_CACHE_MAX_MB: ${TILE_CACHE_MAX_MB:-512}
+      MAX_PACK_TILES: ${MAX_PACK_TILES:-6000}
+      PACK_TILE_DELAY_MS: ${PACK_TILE_DELAY_MS:-250}
+      LIGHT_TILE_URL: ${LIGHT_TILE_URL:-}
+      TOPO_TILE_URL: ${TOPO_TILE_URL:-}
+      TILE_USER_AGENT: ${TILE_USER_AGENT:-}
+      NOMINATIM_URL: ${NOMINATIM_URL:-}
+      OVERPASS_URL: ${OVERPASS_URL:-}
+      OSRM_URL: ${OSRM_URL:-}
+    volumes:
+      - maps3-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  maps3-data:

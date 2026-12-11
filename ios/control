@@ -1,0 +1,10 @@
+Package: com.yangrandeza.maps3
+Name: Maps3
+Version: 1.2.2
+Icon: http://187.77.238.16:8889/repo/icons/com.yangrandeza.maps3.png
+Architecture: iphoneos-arm
+Description: Self-hosted automotive maps and navigation for iPad 3 (iOS 9).
+Maintainer: yangrandeza
+Author: yangrandeza
+Section: Navigation
+Depends: firmware (>= 9.0)

@@ -1,0 +1,2 @@
+"NSLocationAlwaysUsageDescription" = "Maps3 verwendet Ihren Standort im Hintergrund, damit die Führung bei gesperrtem Bildschirm weiterläuft.";
+"NSLocationWhenInUseUsageDescription" = "Maps3 verwendet Ihren Standort, um Sie anzuzeigen und zu navigieren.";

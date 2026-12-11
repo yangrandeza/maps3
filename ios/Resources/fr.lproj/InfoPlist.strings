@@ -1,0 +1,2 @@
+"NSLocationAlwaysUsageDescription" = "Maps3 utilise votre position en arrière-plan afin que le guidage continue lorsque l'écran est verrouillé.";
+"NSLocationWhenInUseUsageDescription" = "Maps3 utilise votre position pour vous situer et vous guider.";

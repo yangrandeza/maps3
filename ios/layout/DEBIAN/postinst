@@ -1,0 +1,6 @@
+#!/bin/sh
+# dpkg calls postinst with "configure" on install and upgrade.
+if [ -x /usr/bin/uicache ]; then
+    su mobile -c /usr/bin/uicache >/dev/null 2>&1 || /usr/bin/uicache >/dev/null 2>&1 || true
+fi
+exit 0

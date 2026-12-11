@@ -1,0 +1,2 @@
+"NSLocationAlwaysUsageDescription" = "Maps3 uses your location in the background so guidance can continue while the screen is locked.";
+"NSLocationWhenInUseUsageDescription" = "Maps3 uses your location to show where you are and to navigate.";

@@ -1,0 +1,486 @@
+"""Turn-by-turn instructions in the seven Maps3 languages. Author: yangrandeza. MIT License."""
+
+from __future__ import annotations
+
+SUPPORTED_LANGS = ("pt-BR", "en", "es", "fr", "de", "zh-Hans", "ja")
+
+ON = {
+    "en": " onto {name}",
+    "pt-BR": " na {name}",
+    "es": " en {name}",
+    "fr": " sur {name}",
+    "de": " auf {name}",
+    "zh-Hans": "，驶入{name}",
+    "ja": "、{name}",
+}
+
+ARRIVE = {
+    "en": ("You have arrived", "You have arrived at {name}"),
+    "pt-BR": ("Você chegou ao destino", "Você chegou a {name}"),
+    "es": ("Ha llegado a su destino", "Ha llegado a {name}"),
+    "fr": ("Vous êtes arrivé", "Vous êtes arrivé à {name}"),
+    "de": ("Sie haben das Ziel erreicht", "Sie haben {name} erreicht"),
+    "zh-Hans": ("您已到达目的地", "您已到达{name}"),
+    "ja": ("目的地に到着しました", "{name}に到着しました"),
+}
+
+ARRIVE_SIDE = {
+    "en": {"left": " The destination is on the left.", "right": " The destination is on the right."},
+    "pt-BR": {"left": " O destino está à esquerda.", "right": " O destino está à direita."},
+    "es": {"left": " El destino está a la izquierda.", "right": " El destino está a la derecha."},
+    "fr": {"left": " La destination est à gauche.", "right": " La destination est à droite."},
+    "de": {"left": " Das Ziel liegt links.", "right": " Das Ziel liegt rechts."},
+    "zh-Hans": {"left": "目的地在左侧。", "right": "目的地在右侧。"},
+    "ja": {"left": "目的地は左側です。", "right": "目的地は右側です。"},
+}
+
+ENTER = {
+    "en": "Enter the roundabout and take the {exit}{on}",
+    "pt-BR": "Entre na rotatória e pegue a {exit}{on}",
+    "es": "Entre en la rotonda y tome la {exit}{on}",
+    "fr": "Entrez dans le rond-point et prenez la {exit}{on}",
+    "de": "In den Kreisverkehr einfahren und die {exit} nehmen{on}",
+    "zh-Hans": "进入环岛，从{exit}驶出{on}",
+    "ja": "環状交差点に入り、{exit}を出てください{on}",
+}
+
+LEAVE = {
+    "en": "Take the {exit}{on}",
+    "pt-BR": "Pegue a {exit}{on}",
+    "es": "Tome la {exit}{on}",
+    "fr": "Prenez la {exit}{on}",
+    "de": "Nehmen Sie die {exit}{on}",
+    "zh-Hans": "从{exit}驶出{on}",
+    "ja": "{exit}を出てください{on}",
+}
+
+TURNS: dict[str, dict[tuple[str, str], str]] = {
+    "en": {
+        ("turn", "left"): "Turn left{on}",
+        ("turn", "right"): "Turn right{on}",
+        ("turn", "slight left"): "Keep slightly left{on}",
+        ("turn", "slight right"): "Keep slightly right{on}",
+        ("turn", "sharp left"): "Make a sharp left{on}",
+        ("turn", "sharp right"): "Make a sharp right{on}",
+        ("turn", "straight"): "Continue straight{on}",
+        ("turn", "uturn"): "Make a U-turn{on}",
+        ("depart", ""): "Start{on}",
+        ("depart", "left"): "Head left{on}",
+        ("depart", "right"): "Head right{on}",
+        ("depart", "straight"): "Head straight{on}",
+        ("depart", "slight left"): "Head slightly left{on}",
+        ("depart", "slight right"): "Head slightly right{on}",
+        ("depart", "sharp left"): "Head sharply left{on}",
+        ("depart", "sharp right"): "Head sharply right{on}",
+        ("depart", "uturn"): "Head the other way{on}",
+        ("continue", ""): "Continue{on}",
+        ("continue", "straight"): "Continue straight{on}",
+        ("continue", "left"): "Continue left{on}",
+        ("continue", "right"): "Continue right{on}",
+        ("new name", ""): "Continue{on}",
+        ("merge", ""): "Merge{on}",
+        ("merge", "left"): "Merge left{on}",
+        ("merge", "right"): "Merge right{on}",
+        ("merge", "slight left"): "Merge slightly left{on}",
+        ("merge", "slight right"): "Merge slightly right{on}",
+        ("on ramp", ""): "Take the ramp{on}",
+        ("on ramp", "left"): "Take the ramp on the left{on}",
+        ("on ramp", "right"): "Take the ramp on the right{on}",
+        ("off ramp", ""): "Take the exit{on}",
+        ("off ramp", "left"): "Take the exit on the left{on}",
+        ("off ramp", "right"): "Take the exit on the right{on}",
+        ("fork", ""): "At the fork, continue{on}",
+        ("fork", "left"): "At the fork, keep left{on}",
+        ("fork", "right"): "At the fork, keep right{on}",
+        ("fork", "slight left"): "At the fork, keep slightly left{on}",
+        ("fork", "slight right"): "At the fork, keep slightly right{on}",
+        ("fork", "straight"): "At the fork, continue straight{on}",
+        ("end of road", ""): "At the end of the road, turn{on}",
+        ("end of road", "left"): "At the end of the road, turn left{on}",
+        ("end of road", "right"): "At the end of the road, turn right{on}",
+        ("roundabout", ""): "Enter the roundabout{on}",
+        ("rotary", ""): "Enter the rotary{on}",
+        ("roundabout turn", ""): "At the roundabout, continue{on}",
+        ("exit roundabout", ""): "Exit the roundabout{on}",
+        ("exit rotary", ""): "Exit the rotary{on}",
+        ("notification", ""): "Continue{on}",
+        ("use lane", ""): "Use the indicated lane{on}",
+    },
+    "pt-BR": {
+        ("turn", "left"): "Vire à esquerda{on}",
+        ("turn", "right"): "Vire à direita{on}",
+        ("turn", "slight left"): "Mantenha-se ligeiramente à esquerda{on}",
+        ("turn", "slight right"): "Mantenha-se ligeiramente à direita{on}",
+        ("turn", "sharp left"): "Vire fechado à esquerda{on}",
+        ("turn", "sharp right"): "Vire fechado à direita{on}",
+        ("turn", "straight"): "Siga em frente{on}",
+        ("turn", "uturn"): "Faça o retorno{on}",
+        ("depart", ""): "Comece a rota{on}",
+        ("depart", "left"): "Siga à esquerda{on}",
+        ("depart", "right"): "Siga à direita{on}",
+        ("depart", "straight"): "Siga em frente{on}",
+        ("depart", "slight left"): "Siga ligeiramente à esquerda{on}",
+        ("depart", "slight right"): "Siga ligeiramente à direita{on}",
+        ("depart", "sharp left"): "Siga fechado à esquerda{on}",
+        ("depart", "sharp right"): "Siga fechado à direita{on}",
+        ("depart", "uturn"): "Faça o retorno{on}",
+        ("continue", ""): "Continue{on}",
+        ("continue", "straight"): "Siga em frente{on}",
+        ("continue", "left"): "Continue à esquerda{on}",
+        ("continue", "right"): "Continue à direita{on}",
+        ("new name", ""): "Continue{on}",
+        ("merge", ""): "Incorpore-se à via{on}",
+        ("merge", "left"): "Incorpore-se à esquerda{on}",
+        ("merge", "right"): "Incorpore-se à direita{on}",
+        ("merge", "slight left"): "Incorpore-se ligeiramente à esquerda{on}",
+        ("merge", "slight right"): "Incorpore-se ligeiramente à direita{on}",
+        ("on ramp", ""): "Pegue a entrada{on}",
+        ("on ramp", "left"): "Pegue a entrada à esquerda{on}",
+        ("on ramp", "right"): "Pegue a entrada à direita{on}",
+        ("off ramp", ""): "Pegue a saída{on}",
+        ("off ramp", "left"): "Pegue a saída à esquerda{on}",
+        ("off ramp", "right"): "Pegue a saída à direita{on}",
+        ("fork", ""): "Na bifurcação, continue{on}",
+        ("fork", "left"): "Na bifurcação, mantenha-se à esquerda{on}",
+        ("fork", "right"): "Na bifurcação, mantenha-se à direita{on}",
+        ("fork", "slight left"): "Na bifurcação, mantenha-se ligeiramente à esquerda{on}",
+        ("fork", "slight right"): "Na bifurcação, mantenha-se ligeiramente à direita{on}",
+        ("fork", "straight"): "Na bifurcação, siga em frente{on}",
+        ("end of road", ""): "No fim da via, vire{on}",
+        ("end of road", "left"): "No fim da via, vire à esquerda{on}",
+        ("end of road", "right"): "No fim da via, vire à direita{on}",
+        ("roundabout", ""): "Entre na rotatória{on}",
+        ("rotary", ""): "Entre na rotatória{on}",
+        ("roundabout turn", ""): "Na rotatória, continue{on}",
+        ("exit roundabout", ""): "Saia da rotatória{on}",
+        ("exit rotary", ""): "Saia da rotatória{on}",
+        ("notification", ""): "Continue{on}",
+        ("use lane", ""): "Use a faixa indicada{on}",
+    },
+    "es": {
+        ("turn", "left"): "Gire a la izquierda{on}",
+        ("turn", "right"): "Gire a la derecha{on}",
+        ("turn", "slight left"): "Manténgase ligeramente a la izquierda{on}",
+        ("turn", "slight right"): "Manténgase ligeramente a la derecha{on}",
+        ("turn", "sharp left"): "Gire cerrado a la izquierda{on}",
+        ("turn", "sharp right"): "Gire cerrado a la derecha{on}",
+        ("turn", "straight"): "Siga recto{on}",
+        ("turn", "uturn"): "Dé la vuelta{on}",
+        ("depart", ""): "Empiece la ruta{on}",
+        ("depart", "left"): "Diríjase a la izquierda{on}",
+        ("depart", "right"): "Diríjase a la derecha{on}",
+        ("depart", "straight"): "Diríjase recto{on}",
+        ("depart", "slight left"): "Diríjase ligeramente a la izquierda{on}",
+        ("depart", "slight right"): "Diríjase ligeramente a la derecha{on}",
+        ("depart", "sharp left"): "Diríjase cerrado a la izquierda{on}",
+        ("depart", "sharp right"): "Diríjase cerrado a la derecha{on}",
+        ("depart", "uturn"): "Dé la vuelta{on}",
+        ("continue", ""): "Continúe{on}",
+        ("continue", "straight"): "Siga recto{on}",
+        ("continue", "left"): "Continúe a la izquierda{on}",
+        ("continue", "right"): "Continúe a la derecha{on}",
+        ("new name", ""): "Continúe{on}",
+        ("merge", ""): "Incorpórese{on}",
+        ("merge", "left"): "Incorpórese a la izquierda{on}",
+        ("merge", "right"): "Incorpórese a la derecha{on}",
+        ("merge", "slight left"): "Incorpórese ligeramente a la izquierda{on}",
+        ("merge", "slight right"): "Incorpórese ligeramente a la derecha{on}",
+        ("on ramp", ""): "Tome el acceso{on}",
+        ("on ramp", "left"): "Tome el acceso de la izquierda{on}",
+        ("on ramp", "right"): "Tome el acceso de la derecha{on}",
+        ("off ramp", ""): "Tome la salida{on}",
+        ("off ramp", "left"): "Tome la salida de la izquierda{on}",
+        ("off ramp", "right"): "Tome la salida de la derecha{on}",
+        ("fork", ""): "En la bifurcación, continúe{on}",
+        ("fork", "left"): "En la bifurcación, manténgase a la izquierda{on}",
+        ("fork", "right"): "En la bifurcación, manténgase a la derecha{on}",
+        ("fork", "slight left"): "En la bifurcación, manténgase ligeramente a la izquierda{on}",
+        ("fork", "slight right"): "En la bifurcación, manténgase ligeramente a la derecha{on}",
+        ("fork", "straight"): "En la bifurcación, siga recto{on}",
+        ("end of road", ""): "Al final de la vía, gire{on}",
+        ("end of road", "left"): "Al final de la vía, gire a la izquierda{on}",
+        ("end of road", "right"): "Al final de la vía, gire a la derecha{on}",
+        ("roundabout", ""): "Entre en la rotonda{on}",
+        ("rotary", ""): "Entre en la rotonda{on}",
+        ("roundabout turn", ""): "En la rotonda, continúe{on}",
+        ("exit roundabout", ""): "Salga de la rotonda{on}",
+        ("exit rotary", ""): "Salga de la rotonda{on}",
+        ("notification", ""): "Continúe{on}",
+        ("use lane", ""): "Use el carril indicado{on}",
+    },
+    "fr": {
+        ("turn", "left"): "Tournez à gauche{on}",
+        ("turn", "right"): "Tournez à droite{on}",
+        ("turn", "slight left"): "Tournez légèrement à gauche{on}",
+        ("turn", "slight right"): "Tournez légèrement à droite{on}",
+        ("turn", "sharp left"): "Tournez fortement à gauche{on}",
+        ("turn", "sharp right"): "Tournez fortement à droite{on}",
+        ("turn", "straight"): "Continuez tout droit{on}",
+        ("turn", "uturn"): "Faites demi-tour{on}",
+        ("depart", ""): "Démarrez{on}",
+        ("depart", "left"): "Partez vers la gauche{on}",
+        ("depart", "right"): "Partez vers la droite{on}",
+        ("depart", "straight"): "Partez tout droit{on}",
+        ("depart", "slight left"): "Partez légèrement à gauche{on}",
+        ("depart", "slight right"): "Partez légèrement à droite{on}",
+        ("depart", "sharp left"): "Partez fortement à gauche{on}",
+        ("depart", "sharp right"): "Partez fortement à droite{on}",
+        ("depart", "uturn"): "Faites demi-tour{on}",
+        ("continue", ""): "Continuez{on}",
+        ("continue", "straight"): "Continuez tout droit{on}",
+        ("continue", "left"): "Continuez à gauche{on}",
+        ("continue", "right"): "Continuez à droite{on}",
+        ("new name", ""): "Continuez{on}",
+        ("merge", ""): "Insérez-vous{on}",
+        ("merge", "left"): "Insérez-vous à gauche{on}",
+        ("merge", "right"): "Insérez-vous à droite{on}",
+        ("merge", "slight left"): "Insérez-vous légèrement à gauche{on}",
+        ("merge", "slight right"): "Insérez-vous légèrement à droite{on}",
+        ("on ramp", ""): "Prenez la bretelle{on}",
+        ("on ramp", "left"): "Prenez la bretelle à gauche{on}",
+        ("on ramp", "right"): "Prenez la bretelle à droite{on}",
+        ("off ramp", ""): "Prenez la sortie{on}",
+        ("off ramp", "left"): "Prenez la sortie à gauche{on}",
+        ("off ramp", "right"): "Prenez la sortie à droite{on}",
+        ("fork", ""): "À la bifurcation, continuez{on}",
+        ("fork", "left"): "À la bifurcation, restez à gauche{on}",
+        ("fork", "right"): "À la bifurcation, restez à droite{on}",
+        ("fork", "slight left"): "À la bifurcation, restez légèrement à gauche{on}",
+        ("fork", "slight right"): "À la bifurcation, restez légèrement à droite{on}",
+        ("fork", "straight"): "À la bifurcation, continuez tout droit{on}",
+        ("end of road", ""): "Au bout de la route, tournez{on}",
+        ("end of road", "left"): "Au bout de la route, tournez à gauche{on}",
+        ("end of road", "right"): "Au bout de la route, tournez à droite{on}",
+        ("roundabout", ""): "Entrez dans le rond-point{on}",
+        ("rotary", ""): "Entrez dans le rond-point{on}",
+        ("roundabout turn", ""): "Au rond-point, continuez{on}",
+        ("exit roundabout", ""): "Sortez du rond-point{on}",
+        ("exit rotary", ""): "Sortez du rond-point{on}",
+        ("notification", ""): "Continuez{on}",
+        ("use lane", ""): "Utilisez la voie indiquée{on}",
+    },
+    "de": {
+        ("turn", "left"): "Biegen Sie links ab{on}",
+        ("turn", "right"): "Biegen Sie rechts ab{on}",
+        ("turn", "slight left"): "Halten Sie sich leicht links{on}",
+        ("turn", "slight right"): "Halten Sie sich leicht rechts{on}",
+        ("turn", "sharp left"): "Biegen Sie scharf links ab{on}",
+        ("turn", "sharp right"): "Biegen Sie scharf rechts ab{on}",
+        ("turn", "straight"): "Fahren Sie geradeaus{on}",
+        ("turn", "uturn"): "Wenden Sie{on}",
+        ("depart", ""): "Starten Sie{on}",
+        ("depart", "left"): "Fahren Sie nach links{on}",
+        ("depart", "right"): "Fahren Sie nach rechts{on}",
+        ("depart", "straight"): "Fahren Sie geradeaus{on}",
+        ("depart", "slight left"): "Fahren Sie leicht links{on}",
+        ("depart", "slight right"): "Fahren Sie leicht rechts{on}",
+        ("depart", "sharp left"): "Fahren Sie scharf links{on}",
+        ("depart", "sharp right"): "Fahren Sie scharf rechts{on}",
+        ("depart", "uturn"): "Wenden Sie{on}",
+        ("continue", ""): "Weiterfahren{on}",
+        ("continue", "straight"): "Fahren Sie geradeaus weiter{on}",
+        ("continue", "left"): "Fahren Sie links weiter{on}",
+        ("continue", "right"): "Fahren Sie rechts weiter{on}",
+        ("new name", ""): "Weiterfahren{on}",
+        ("merge", ""): "Ordnen Sie sich ein{on}",
+        ("merge", "left"): "Ordnen Sie sich links ein{on}",
+        ("merge", "right"): "Ordnen Sie sich rechts ein{on}",
+        ("merge", "slight left"): "Ordnen Sie sich leicht links ein{on}",
+        ("merge", "slight right"): "Ordnen Sie sich leicht rechts ein{on}",
+        ("on ramp", ""): "Nehmen Sie die Auffahrt{on}",
+        ("on ramp", "left"): "Nehmen Sie die Auffahrt links{on}",
+        ("on ramp", "right"): "Nehmen Sie die Auffahrt rechts{on}",
+        ("off ramp", ""): "Nehmen Sie die Ausfahrt{on}",
+        ("off ramp", "left"): "Nehmen Sie die Ausfahrt links{on}",
+        ("off ramp", "right"): "Nehmen Sie die Ausfahrt rechts{on}",
+        ("fork", ""): "An der Gabelung weiterfahren{on}",
+        ("fork", "left"): "An der Gabelung links halten{on}",
+        ("fork", "right"): "An der Gabelung rechts halten{on}",
+        ("fork", "slight left"): "An der Gabelung leicht links halten{on}",
+        ("fork", "slight right"): "An der Gabelung leicht rechts halten{on}",
+        ("fork", "straight"): "An der Gabelung geradeaus fahren{on}",
+        ("end of road", ""): "Am Ende der Straße abbiegen{on}",
+        ("end of road", "left"): "Am Ende der Straße links abbiegen{on}",
+        ("end of road", "right"): "Am Ende der Straße rechts abbiegen{on}",
+        ("roundabout", ""): "In den Kreisverkehr einfahren{on}",
+        ("rotary", ""): "In den Kreisverkehr einfahren{on}",
+        ("roundabout turn", ""): "Im Kreisverkehr weiterfahren{on}",
+        ("exit roundabout", ""): "Kreisverkehr verlassen{on}",
+        ("exit rotary", ""): "Kreisverkehr verlassen{on}",
+        ("notification", ""): "Weiterfahren{on}",
+        ("use lane", ""): "Die angegebene Spur benutzen{on}",
+    },
+    "zh-Hans": {
+        ("turn", "left"): "左转{on}",
+        ("turn", "right"): "右转{on}",
+        ("turn", "slight left"): "稍向左转{on}",
+        ("turn", "slight right"): "稍向右转{on}",
+        ("turn", "sharp left"): "向左急转{on}",
+        ("turn", "sharp right"): "向右急转{on}",
+        ("turn", "straight"): "直行{on}",
+        ("turn", "uturn"): "掉头{on}",
+        ("depart", ""): "出发{on}",
+        ("depart", "left"): "向左出发{on}",
+        ("depart", "right"): "向右出发{on}",
+        ("depart", "straight"): "向前出发{on}",
+        ("depart", "slight left"): "稍向左出发{on}",
+        ("depart", "slight right"): "稍向右出发{on}",
+        ("depart", "sharp left"): "向左急出发{on}",
+        ("depart", "sharp right"): "向右急出发{on}",
+        ("depart", "uturn"): "掉头出发{on}",
+        ("continue", ""): "继续前行{on}",
+        ("continue", "straight"): "继续直行{on}",
+        ("continue", "left"): "靠左继续{on}",
+        ("continue", "right"): "靠右继续{on}",
+        ("new name", ""): "继续前行{on}",
+        ("merge", ""): "并道{on}",
+        ("merge", "left"): "向左并道{on}",
+        ("merge", "right"): "向右并道{on}",
+        ("merge", "slight left"): "稍向左并道{on}",
+        ("merge", "slight right"): "稍向右并道{on}",
+        ("on ramp", ""): "驶入匝道{on}",
+        ("on ramp", "left"): "从左侧驶入匝道{on}",
+        ("on ramp", "right"): "从右侧驶入匝道{on}",
+        ("off ramp", ""): "驶出匝道{on}",
+        ("off ramp", "left"): "从左侧驶出{on}",
+        ("off ramp", "right"): "从右侧驶出{on}",
+        ("fork", ""): "在岔路口继续{on}",
+        ("fork", "left"): "在岔路口靠左{on}",
+        ("fork", "right"): "在岔路口靠右{on}",
+        ("fork", "slight left"): "在岔路口稍靠左{on}",
+        ("fork", "slight right"): "在岔路口稍靠右{on}",
+        ("fork", "straight"): "在岔路口直行{on}",
+        ("end of road", ""): "在道路尽头转弯{on}",
+        ("end of road", "left"): "在道路尽头左转{on}",
+        ("end of road", "right"): "在道路尽头右转{on}",
+        ("roundabout", ""): "进入环岛{on}",
+        ("rotary", ""): "进入环岛{on}",
+        ("roundabout turn", ""): "在环岛内继续{on}",
+        ("exit roundabout", ""): "驶出环岛{on}",
+        ("exit rotary", ""): "驶出环岛{on}",
+        ("notification", ""): "继续前行{on}",
+        ("use lane", ""): "按指定车道行驶{on}",
+    },
+    "ja": {
+        ("turn", "left"): "左折してください{on}",
+        ("turn", "right"): "右折してください{on}",
+        ("turn", "slight left"): "やや左方向です{on}",
+        ("turn", "slight right"): "やや右方向です{on}",
+        ("turn", "sharp left"): "大きく左折してください{on}",
+        ("turn", "sharp right"): "大きく右折してください{on}",
+        ("turn", "straight"): "直進してください{on}",
+        ("turn", "uturn"): "Uターンしてください{on}",
+        ("depart", ""): "出発してください{on}",
+        ("depart", "left"): "左方向に進んでください{on}",
+        ("depart", "right"): "右方向に進んでください{on}",
+        ("depart", "straight"): "直進してください{on}",
+        ("depart", "slight left"): "やや左方向に進んでください{on}",
+        ("depart", "slight right"): "やや右方向に進んでください{on}",
+        ("depart", "sharp left"): "大きく左へ進んでください{on}",
+        ("depart", "sharp right"): "大きく右へ進んでください{on}",
+        ("depart", "uturn"): "Uターンしてください{on}",
+        ("continue", ""): "そのまま進んでください{on}",
+        ("continue", "straight"): "直進してください{on}",
+        ("continue", "left"): "左方向へ進んでください{on}",
+        ("continue", "right"): "右方向へ進んでください{on}",
+        ("new name", ""): "そのまま進んでください{on}",
+        ("merge", ""): "合流してください{on}",
+        ("merge", "left"): "左へ合流してください{on}",
+        ("merge", "right"): "右へ合流してください{on}",
+        ("merge", "slight left"): "やや左へ合流してください{on}",
+        ("merge", "slight right"): "やや右へ合流してください{on}",
+        ("on ramp", ""): "ランプに入ってください{on}",
+        ("on ramp", "left"): "左側のランプに入ってください{on}",
+        ("on ramp", "right"): "右側のランプに入ってください{on}",
+        ("off ramp", ""): "出口へ進んでください{on}",
+        ("off ramp", "left"): "左側の出口へ進んでください{on}",
+        ("off ramp", "right"): "右側の出口へ進んでください{on}",
+        ("fork", ""): "分岐を進んでください{on}",
+        ("fork", "left"): "分岐を左へ進んでください{on}",
+        ("fork", "right"): "分岐を右へ進んでください{on}",
+        ("fork", "slight left"): "分岐をやや左へ進んでください{on}",
+        ("fork", "slight right"): "分岐をやや右へ進んでください{on}",
+        ("fork", "straight"): "分岐を直進してください{on}",
+        ("end of road", ""): "道路の終わりで曲がってください{on}",
+        ("end of road", "left"): "道路の終わりで左折してください{on}",
+        ("end of road", "right"): "道路の終わりで右折してください{on}",
+        ("roundabout", ""): "環状交差点に入ってください{on}",
+        ("rotary", ""): "環状交差点に入ってください{on}",
+        ("roundabout turn", ""): "環状交差点を進んでください{on}",
+        ("exit roundabout", ""): "環状交差点を出てください{on}",
+        ("exit rotary", ""): "環状交差点を出てください{on}",
+        ("notification", ""): "そのまま進んでください{on}",
+        ("use lane", ""): "指定の車線を通ってください{on}",
+    },
+}
+
+
+def normalize_lang(value: str | None) -> str:
+    if not value:
+        return "en"
+    text = value.strip().replace("_", "-")
+    low = text.lower()
+    if low == "pt-br" or low == "pt" or low.startswith("pt-"):
+        return "pt-BR"
+    if low.startswith("zh"):
+        return "zh-Hans"
+    if low.startswith("ja") or low == "jp":
+        return "ja"
+    if low.startswith("es"):
+        return "es"
+    if low.startswith("fr"):
+        return "fr"
+    if low.startswith("de"):
+        return "de"
+    if low.startswith("en"):
+        return "en"
+    return "en"
+
+
+def _exit_phrase(lang: str, number: int) -> str:
+    number = int(number)
+    if lang == "en":
+        teen = number % 100
+        if teen in (11, 12, 13):
+            suffix = "th"
+        else:
+            suffix = {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+        return f"{number}{suffix} exit"
+    if lang == "pt-BR":
+        return f"{number}ª saída"
+    if lang == "es":
+        return f"{number}.ª salida"
+    if lang == "fr":
+        return "1re sortie" if number == 1 else f"{number}e sortie"
+    if lang == "de":
+        return f"{number}. Ausfahrt"
+    if lang == "zh-Hans":
+        return f"第{number}个出口"
+    if lang == "ja":
+        return f"{number}番出口"
+    return str(number)
+
+
+def build_instruction(
+    maneuver: str | None,
+    modifier: str | None,
+    name: str | None,
+    lang: str | None,
+    exit_number: int | None = None,
+) -> str:
+    code = normalize_lang(lang)
+    kind = (maneuver or "continue").strip().lower()
+    direction = (modifier or "").strip().lower()
+    street = (name or "").strip()
+    onto = ON[code].format(name=street) if street else ""
+    if kind in {"roundabout", "rotary", "roundabout turn"} and exit_number:
+        return ENTER[code].format(exit=_exit_phrase(code, int(exit_number)), on=onto)
+    if kind in {"exit roundabout", "exit rotary"} and exit_number:
+        return LEAVE[code].format(exit=_exit_phrase(code, int(exit_number)), on=onto)
+    if kind == "arrive":
+        plain, named = ARRIVE[code]
+        text = named.format(name=street) if street else plain
+        return text + ARRIVE_SIDE[code].get(direction, "")
+    table = TURNS[code]
+    template = table.get((kind, direction)) or table.get((kind, "")) or table[("continue", "")]
+    return template.format(on=onto)

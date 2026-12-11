@@ -1,0 +1,2 @@
+"NSLocationAlwaysUsageDescription" = "Maps3 会在后台使用您的位置，以便锁屏后仍能继续导航。";
+"NSLocationWhenInUseUsageDescription" = "Maps3 会使用您的位置来显示所在地点并导航。";

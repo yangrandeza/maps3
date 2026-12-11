@@ -1,0 +1,2 @@
+"NSLocationAlwaysUsageDescription" = "Maps3は画面ロック中も案内を続けるため、バックグラウンドで位置情報を使います。";
+"NSLocationWhenInUseUsageDescription" = "Maps3は現在地の表示と案内に位置情報を使います。";
