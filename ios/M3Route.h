@@ -29,4 +29,6 @@ typedef struct {
 - (M3Progress)progressForLatitude:(double)latitude longitude:(double)longitude;
 - (NSDictionary *)stepAtIndex:(NSUInteger)index;
 - (NSArray *)sampledPoints:(NSUInteger)limit;
+// [lat, lon] of the origin, every maneuver (turn, roundabout, ramp, fork, exit) and the destination.
+- (NSArray *)maneuverPoints;
 @end

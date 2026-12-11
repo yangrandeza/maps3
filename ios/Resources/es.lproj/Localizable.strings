@@ -13,7 +13,7 @@
 "about.title" = "Acerca de y licencias";
 "about.topo" = "OpenTopoMap (CC-BY-SA 3.0)";
 "about.url" = "https://github.com/yangrandeza/Maps3";
-"about.version" = "Maps3 v1.2.2";
+"about.version" = "Maps3 v1.2.3";
 "alt.m" = "%.0f m";
 "app.name" = "Maps3";
 "cat.empty" = "No hay nada cerca en esta categoría.";

@@ -93,7 +93,7 @@
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:absolute] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:timeout];
     request.HTTPMethod = method;
     [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
-    [request setValue:@"Maps3/1.2.2 (iPad; iOS 9)" forHTTPHeaderField:@"User-Agent"];
+    [request setValue:@"Maps3/1.2.3 (iPad; iOS 9)" forHTTPHeaderField:@"User-Agent"];
     NSString *password = [self password];
     if (password.length) {
         [request setValue:password forHTTPHeaderField:@"X-Maps3-Password"];
@@ -169,6 +169,10 @@
 }
 
 - (void)routeFromLatitude:(double)fromLat longitude:(double)fromLon toLatitude:(double)toLat longitude:(double)toLon completion:(M3JSONBlock)completion {
+    [self routeFromLatitude:fromLat longitude:fromLon toLatitude:toLat longitude:toLon timeout:30 completion:completion];
+}
+
+- (void)routeFromLatitude:(double)fromLat longitude:(double)fromLon toLatitude:(double)toLat longitude:(double)toLon timeout:(NSTimeInterval)timeout completion:(M3JSONBlock)completion {
     NSDictionary *body = @{
         @"origin": @{@"lat": @(fromLat), @"lon": @(fromLon)},
         @"destination": @{@"lat": @(toLat), @"lon": @(toLon)},
@@ -177,7 +181,7 @@
         @"avoid": @[],
         @"lang": M3ResolvedLanguage()
     };
-    NSMutableURLRequest *request = [self requestForPath:@"/api/v1/route" method:@"POST" timeout:30];
+    NSMutableURLRequest *request = [self requestForPath:@"/api/v1/route" method:@"POST" timeout:timeout];
     request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [self send:request completion:completion];
@@ -203,12 +207,16 @@
 }
 
 - (void)fetchTileTheme:(NSString *)theme z:(NSInteger)z x:(NSInteger)x y:(NSInteger)y completion:(M3DataBlock)completion {
+    [self fetchTileTheme:theme z:z x:x y:y timeout:12 completion:completion];
+}
+
+- (void)fetchTileTheme:(NSString *)theme z:(NSInteger)z x:(NSInteger)x y:(NSInteger)y timeout:(NSTimeInterval)timeout completion:(M3DataBlock)completion {
     if ([self tilesPaused] || !theme.length) {
         if (completion) completion(nil, [self errorWithStatus:0 json:nil fallback:@"offline"]);
         return;
     }
     NSString *path = [NSString stringWithFormat:@"/api/v1/tiles/%@/%ld/%ld/%ld.png", theme, (long)z, (long)x, (long)y];
-    NSMutableURLRequest *request = [self requestForPath:path method:@"GET" timeout:12];
+    NSMutableURLRequest *request = [self requestForPath:path method:@"GET" timeout:timeout];
     [request setValue:@"image/png" forHTTPHeaderField:@"Accept"];
     [[self.session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? [(NSHTTPURLResponse *)response statusCode] : 0;

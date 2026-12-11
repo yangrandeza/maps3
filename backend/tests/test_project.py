@@ -28,7 +28,7 @@ def test_license_and_credits():
         assert name in credits
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "assets/icon.png" in readme
-    assert "1.2.2" in readme
+    assert "1.2.3" in readme
     assert (ROOT / "assets" / "icon.png").is_file()
 
 

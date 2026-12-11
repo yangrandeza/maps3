@@ -132,6 +132,22 @@
     return self.steps[index];
 }
 
+- (NSArray *)maneuverPoints {
+    NSMutableArray *points = [NSMutableArray array];
+    const CLLocationCoordinate2D *coords = self.coords;
+    if (self.count) [points addObject:@[@(coords[0].latitude), @(coords[0].longitude)]];
+    NSArray *raw = [self.payload[@"steps"] isKindOfClass:[NSArray class]] ? self.payload[@"steps"] : @[];
+    for (NSDictionary *step in raw) {
+        if (![step isKindOfClass:[NSDictionary class]]) continue;
+        NSArray *location = step[@"location"];
+        if (![location isKindOfClass:[NSArray class]] || location.count < 2) continue;
+        [points addObject:@[@([location[0] doubleValue]), @([location[1] doubleValue])]];
+        if (points.count >= 2500) break;
+    }
+    if (self.count) [points addObject:@[@(coords[self.count - 1].latitude), @(coords[self.count - 1].longitude)]];
+    return points;
+}
+
 - (NSArray *)sampledPoints:(NSUInteger)limit {
     if (limit < 2 || self.count == 0) return @[];
     NSUInteger stride = self.count > limit ? (self.count / limit) + 1 : 1;

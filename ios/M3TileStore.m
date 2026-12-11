@@ -3,10 +3,12 @@
 #import "M3TileStore.h"
 #import "M3Geo.h"
 #import <sqlite3.h>
+#import <UIKit/UIKit.h>
 
 static const NSUInteger M3TileCacheMaxBytes = 64 * 1024 * 1024;
 static const NSInteger M3CurrentTileCacheVersion = 2;
 static void *M3TileQueueKey = &M3TileQueueKey;
+static const NSInteger M3OverzoomMaxLevels = 8;
 
 NSString * const M3TileCacheDidClearNotification = @"M3TileCacheDidClearNotification";
 
@@ -130,6 +132,65 @@ NSString * const M3TileCacheDidClearNotification = @"M3TileCacheDidClearNotifica
         if (!data) data = [self tileInCache:theme z:z x:x y:y];
     }];
     return data;
+}
+
+- (NSData *)ancestorTileForTheme:(NSString *)theme z:(NSInteger)z x:(NSInteger)x y:(NSInteger)y depth:(NSInteger *)depth {
+    __block NSData *data = nil;
+    __block NSInteger found = 0;
+    [self sync:^{
+        for (NSInteger d = 1; d <= M3OverzoomMaxLevels && z - d >= 0; d++) {
+            NSInteger pz = z - d;
+            NSInteger px = x >> d;
+            NSInteger py = y >> d;
+            NSData *tile = [self tileInPacks:theme z:pz x:px y:py];
+            if (!tile.length) tile = [self tileInCache:theme z:pz x:px y:py];
+            if (tile.length) {
+                data = tile;
+                found = d;
+                break;
+            }
+        }
+    }];
+    if (depth) *depth = found;
+    return data;
+}
+
++ (NSData *)overzoomTile:(NSData *)ancestor depth:(NSInteger)depth x:(NSInteger)x y:(NSInteger)y {
+    if (!ancestor.length || depth < 1 || depth > M3OverzoomMaxLevels) return nil;
+    NSData *result = nil;
+    @autoreleasepool {
+        UIImage *image = [UIImage imageWithData:ancestor];
+        CGImageRef source = image.CGImage;
+        if (!source) return nil;
+        size_t width = CGImageGetWidth(source);
+        size_t height = CGImageGetHeight(source);
+        if (width == 0 || height == 0) return nil;
+        NSInteger cells = (NSInteger)1 << depth;
+        NSInteger col = x - ((x >> depth) << depth);
+        NSInteger row = y - ((y >> depth) << depth);
+        CGFloat cellW = (CGFloat)width / (CGFloat)cells;
+        CGFloat cellH = (CGFloat)height / (CGFloat)cells;
+        CGRect rect = CGRectMake(floor(col * cellW), floor(row * cellH), MAX(1.0, ceil(cellW)), MAX(1.0, ceil(cellH)));
+        CGImageRef sub = CGImageCreateWithImageInRect(source, rect);
+        if (!sub) return nil;
+        size_t side = width >= 512 ? 512 : 256;
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGContextRef context = CGBitmapContextCreate(NULL, side, side, 8, side * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(space);
+        if (!context) {
+            CGImageRelease(sub);
+            return nil;
+        }
+        CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+        CGContextDrawImage(context, CGRectMake(0, 0, side, side), sub);
+        CGImageRelease(sub);
+        CGImageRef output = CGBitmapContextCreateImage(context);
+        CGContextRelease(context);
+        if (!output) return nil;
+        result = UIImagePNGRepresentation([UIImage imageWithCGImage:output]);
+        CGImageRelease(output);
+    }
+    return result;
 }
 
 - (NSData *)blobFromStatement:(sqlite3_stmt *)stmt column:(int)column {

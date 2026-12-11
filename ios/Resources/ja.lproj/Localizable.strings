@@ -13,7 +13,7 @@
 "about.title" = "情報とライセンス";
 "about.topo" = "OpenTopoMap (CC-BY-SA 3.0)";
 "about.url" = "https://github.com/yangrandeza/Maps3";
-"about.version" = "Maps3 v1.2.2";
+"about.version" = "Maps3 v1.2.3";
 "alt.m" = "%.0f m";
 "app.name" = "Maps3";
 "cat.empty" = "この種類の場所は近くにありません。";

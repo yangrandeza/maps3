@@ -70,6 +70,14 @@ class DiskCache:
             blob = row[0]
             return bytes(blob) if blob is not None else None
 
+    def has_tile(self, theme: str, z: int, x: int, y: int) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM tiles WHERE theme=? AND z=? AND x=? AND y=?",
+                (theme, z, x, y),
+            ).fetchone()
+            return row is not None
+
     def put_tile(self, theme: str, z: int, x: int, y: int, data: bytes) -> None:
         with self._lock:
             self._conn.execute(

@@ -195,6 +195,8 @@ def register_routes(app: FastAPI) -> None:
             "min_zoom": plan.min_zoom,
             "max_zoom": plan.max_zoom,
             "themes": plan.themes,
+            "adaptive": bool(plan.info),
+            "route_plan": plan.info,
         }
 
     @app.post("/api/v1/packs", status_code=202)
@@ -211,7 +213,7 @@ def register_routes(app: FastAPI) -> None:
             meta["include_pois"],
             json.dumps({"title": meta["title"]}),
         )
-        task = asyncio.create_task(run_build(request.app, pack_id, plan, meta["title"], meta["include_pois"]))
+        task = asyncio.create_task(run_build(request.app, pack_id, plan, meta["title"], meta["include_pois"], meta.get("route")))
         request.app.state.tasks[pack_id] = task
         row = request.app.state.index.get(pack_id)
         return public_pack(row)

@@ -10,6 +10,7 @@
 @interface M3PacksViewController () <NSURLSessionDownloadDelegate>
 @property (assign, nonatomic) MKCoordinateRegion region;
 @property (copy, nonatomic) NSArray *routePoints;
+@property (copy, nonatomic) NSArray *maneuverPoints;
 @property (strong, nonatomic) NSArray *localPacks;
 @property (strong, nonatomic) NSArray *remotePacks;
 @property (strong, nonatomic) NSTimer *timer;
@@ -23,10 +24,15 @@
 @implementation M3PacksViewController
 
 - (instancetype)initWithRegion:(MKCoordinateRegion)region routePoints:(NSArray *)routePoints {
+    return [self initWithRegion:region routePoints:routePoints maneuverPoints:nil];
+}
+
+- (instancetype)initWithRegion:(MKCoordinateRegion)region routePoints:(NSArray *)routePoints maneuverPoints:(NSArray *)maneuverPoints {
     self = [super initWithStyle:UITableViewStyleGrouped];
     if (self) {
         _region = region;
         _routePoints = [routePoints copy];
+        _maneuverPoints = [maneuverPoints copy];
         self.title = M3Text(@"packs.title");
     }
     return self;
@@ -254,7 +260,9 @@
 }
 
 - (NSDictionary *)routeBody {
-    return @{
+    // The server plans an adaptive pack for any trip length: overview + highway corridor,
+    // street-level detail at the origin, destination and every maneuver below.
+    NSMutableDictionary *body = [@{
         @"title": M3Text(@"packs.routeName"),
         @"route_points": self.routePoints,
         @"corridor_km": @1.5,
@@ -262,7 +270,9 @@
         @"max_zoom": @15,
         @"themes": @[@"light", @"dark"],
         @"include_pois": @YES
-    };
+    } mutableCopy];
+    if (self.maneuverPoints.count) body[@"maneuver_points"] = self.maneuverPoints;
+    return body;
 }
 
 - (void)createPack:(NSDictionary *)body {

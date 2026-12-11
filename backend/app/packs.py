@@ -11,10 +11,20 @@ from datetime import datetime, timezone
 
 from fastapi import HTTPException
 
-from app.geo import TilePlan, plan_tiles
-from app.places import UpstreamError, pois_in_bbox
+from app.geo import TilePlan, corridor_bbox, plan_tiles
+from app.places import UpstreamError, pois_along_route, pois_in_bbox
+from app.route_plan import plan_route_tiles
+from app.routing import _simplify
 from app.routing_graph import compile_highways, fetch_highways, mark_graph_absent, store_graph
-from app.tiles import fetch_tile_bytes
+from app.tiles import cache_theme, fetch_tile_bytes
+
+MAX_ROUTE_POINTS = 8000
+MAX_MANEUVER_POINTS = 3000
+ENDPOINT_GRAPH_DEG = 0.08
+ENDPOINT_POI_DEG = 0.05
+TILE_ATTEMPTS = 3
+FAIL_PAUSE_AFTER = 25
+FAIL_ABORT_AFTER = 150
 
 PACK_SCHEMA = """
 CREATE TABLE IF NOT EXISTS metadata(
@@ -95,6 +105,24 @@ def clean_themes(themes: list[str]) -> list[str]:
     return cleaned
 
 
+def _pairs(raw, name: str) -> list[tuple[float, float]]:
+    points: list[tuple[float, float]] = []
+    for pair in raw:
+        if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+            raise HTTPException(status_code=400, detail=f"{name} must be [lat, lon] pairs")
+        lat, lon = float(pair[0]), float(pair[1])
+        if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            raise HTTPException(status_code=400, detail="invalid route coordinate")
+        points.append((lat, lon))
+    return points
+
+
+def route_tile_budget(settings, theme_count: int) -> int:
+    """Per-theme tile budget for adaptive route packs (never above MAX_PACK_TILES)."""
+    per_theme = max(1, settings.max_pack_tiles // max(1, theme_count))
+    return max(1, min(settings.route_pack_max_tiles, per_theme))
+
+
 def parse_pack_request(body, settings, materialize: bool) -> tuple[TilePlan, dict]:
     title = (body.title or "Pack").strip() or "Pack"
     title = title[:80]
@@ -102,35 +130,60 @@ def parse_pack_request(body, settings, materialize: bool) -> tuple[TilePlan, dic
         raise HTTPException(status_code=400, detail="invalid zoom range")
     themes = clean_themes(list(body.themes))
     corridor = min(30.0, max(0.2, float(body.corridor_km)))
-    points = None
-    bbox = None
-    if body.route_points:
-        points = []
-        for pair in body.route_points:
-            if not isinstance(pair, (list, tuple)) or len(pair) < 2:
-                raise HTTPException(status_code=400, detail="route_points must be [lat, lon] pairs")
-            lat, lon = float(pair[0]), float(pair[1])
-            if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
-                raise HTTPException(status_code=400, detail="invalid route coordinate")
-            points.append((lat, lon))
+    meta = {
+        "title": title,
+        "include_pois": bool(body.include_pois),
+        "corridor_km": corridor,
+        "route": None,
+    }
+    raw_route = body.route_points or getattr(body, "route_geometry", None)
+    if raw_route:
+        points = _pairs(raw_route, "route_points")
         if len(points) < 2:
             raise HTTPException(status_code=400, detail="route_points needs at least two points")
-    elif body.bbox is not None:
-        if len(body.bbox) != 4:
-            raise HTTPException(status_code=400, detail="bbox must be [west, south, east, north]")
-        west, south, east, north = [float(value) for value in body.bbox]
-        if west >= east or south >= north:
-            raise HTTPException(status_code=400, detail="bbox is empty or crosses the antimeridian")
-        if not (-180.0 <= west <= 180.0 and -180.0 <= east <= 180.0):
-            raise HTTPException(status_code=400, detail="invalid longitude")
-        if not (-85.1 <= south <= 85.1 and -85.1 <= north <= 85.1):
-            raise HTTPException(status_code=400, detail="invalid latitude")
-        bbox = [west, south, east, north]
-    else:
+        if len(points) > MAX_ROUTE_POINTS:
+            points = [tuple(pair) for pair in _simplify([list(pair) for pair in points], MAX_ROUTE_POINTS)]
+        maneuvers = None
+        raw_maneuvers = getattr(body, "maneuver_points", None)
+        if raw_maneuvers:
+            maneuvers = _pairs(raw_maneuvers, "maneuver_points")[:MAX_MANEUVER_POINTS]
+        budget = route_tile_budget(settings, len(themes))
+        route_plan = plan_route_tiles(
+            points,
+            maneuvers,
+            corridor_km=corridor,
+            max_zoom=body.max_zoom,
+            budget=budget,
+        )
+        positions = route_plan.tiles
+        box = corridor_bbox(points, max(corridor, 4.0))
+        plan = TilePlan(
+            count=len(positions) * len(themes),
+            bbox=box,
+            tiles=sorted(positions) if materialize else None,
+            over_limit=False,
+            min_zoom=route_plan.min_zoom,
+            max_zoom=route_plan.max_zoom,
+            themes=themes,
+            info=route_plan.info,
+        )
+        meta["route"] = {"points": points, "maneuvers": maneuvers}
+        return plan, meta
+
+    if body.bbox is None:
         raise HTTPException(status_code=400, detail="bbox or route_points is required")
+    if len(body.bbox) != 4:
+        raise HTTPException(status_code=400, detail="bbox must be [west, south, east, north]")
+    west, south, east, north = [float(value) for value in body.bbox]
+    if west >= east or south >= north:
+        raise HTTPException(status_code=400, detail="bbox is empty or crosses the antimeridian")
+    if not (-180.0 <= west <= 180.0 and -180.0 <= east <= 180.0):
+        raise HTTPException(status_code=400, detail="invalid longitude")
+    if not (-85.1 <= south <= 85.1 and -85.1 <= north <= 85.1):
+        raise HTTPException(status_code=400, detail="invalid latitude")
     plan = plan_tiles(
-        bbox=bbox,
-        route_points=points,
+        bbox=[west, south, east, north],
+        route_points=None,
         corridor_km=corridor,
         min_zoom=body.min_zoom,
         max_zoom=body.max_zoom,
@@ -138,15 +191,13 @@ def parse_pack_request(body, settings, materialize: bool) -> tuple[TilePlan, dic
         max_tiles=settings.max_pack_tiles,
         materialize=materialize,
     )
-    meta = {
-        "title": title,
-        "include_pois": bool(body.include_pois),
-        "corridor_km": corridor,
-    }
     return plan, meta
 
 
 def reject_if_huge(plan: TilePlan, settings) -> None:
+    """Area packs over MAX_PACK_TILES are refused. Route packs are adaptive and always fit."""
+    if plan.info and plan.info.get("adaptive"):
+        return
     if plan.over_limit:
         raise HTTPException(
             status_code=400,
@@ -302,7 +353,31 @@ def finish_fts(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-async def attach_routing_graph(app, conn, bbox: list[float]) -> None:
+def _span_ok(bbox: list[float], limit_deg: float) -> bool:
+    west, south, east, north = bbox
+    return (east - west) <= limit_deg and (north - south) <= limit_deg
+
+
+def _around(point: tuple[float, float], deg: float) -> list[float]:
+    lat, lon = point
+    return [lon - deg, lat - deg, lon + deg, lat + deg]
+
+
+def graph_bbox_for(plan: TilePlan, route: dict | None, settings) -> list[float] | None:
+    """Area for the offline road graph. A full-route Overpass query on a 500+ km trip
+    times out, so long routes keep a graph around the destination (where re-routing
+    in dense city streets matters most) and use the server route for the rest."""
+    if _span_ok(plan.bbox, settings.graph_max_span_deg):
+        return list(plan.bbox)
+    if route and route.get("points"):
+        return _around(route["points"][-1], ENDPOINT_GRAPH_DEG)
+    return None
+
+
+async def attach_routing_graph(app, conn, bbox: list[float] | None) -> None:
+    if bbox is None:
+        mark_graph_absent(conn)
+        return
     west, south, east, north = bbox
     try:
         elements = await fetch_highways(app, south, west, north, east)
@@ -313,9 +388,59 @@ async def attach_routing_graph(app, conn, bbox: list[float]) -> None:
         mark_graph_absent(conn)
         return
     store_graph(conn, graph, len(graph.nodes), len(graph.edges))
+    _write_metadata(conn, {"graph_bbox": json.dumps([round(value, 6) for value in bbox])})
 
 
-async def run_build(app, pack_id: str, plan: TilePlan, title: str, include_pois: bool) -> None:
+async def collect_pois(app, plan: TilePlan, route: dict | None) -> list[dict]:
+    settings = app.state.settings
+    found: dict[str, dict] = {}
+    areas: list[list[float]] = []
+    along: list[tuple[float, float]] = []
+    if route is None or _span_ok(plan.bbox, settings.graph_max_span_deg):
+        areas.append(list(plan.bbox))
+    else:
+        areas.append(_around(route["points"][0], ENDPOINT_POI_DEG))
+        areas.append(_around(route["points"][-1], ENDPOINT_POI_DEG))
+        along = [tuple(pair) for pair in _simplify([list(pair) for pair in route["points"]], 300)]
+    for west, south, east, north in areas:
+        try:
+            places = await pois_in_bbox(app, south, west, north, east)
+        except Exception:
+            places = []
+        for place in places:
+            found.setdefault(str(place["id"]), place)
+    if along:
+        try:
+            places = await pois_along_route(app, along)
+        except Exception:
+            places = []
+        for place in places:
+            found.setdefault(str(place["id"]), place)
+    return list(found.values())
+
+
+async def _fetch_with_retry(app, theme: str, z: int, x: int, y: int) -> bytes | None:
+    delay_ms = app.state.settings.pack_retry_delay_ms
+    for attempt in range(TILE_ATTEMPTS):
+        try:
+            return await fetch_tile_bytes(app, theme, z, x, y)
+        except UpstreamError:
+            if attempt + 1 < TILE_ATTEMPTS and delay_ms:
+                await asyncio.sleep(delay_ms * (attempt + 1) * 2 / 1000.0)
+        except Exception:
+            return None
+    return None
+
+
+def _upstream_cached(app, theme: str, z: int, x: int, y: int) -> bool:
+    source = "topo" if theme == "topo" else "light"
+    try:
+        return app.state.cache.has_tile(cache_theme(source), z, x, y)
+    except Exception:
+        return False
+
+
+async def run_build(app, pack_id: str, plan: TilePlan, title: str, include_pois: bool, route: dict | None = None) -> None:
     index: PackIndex = app.state.index
     settings = app.state.settings
     path = index.pack_path(pack_id)
@@ -327,16 +452,20 @@ async def run_build(app, pack_id: str, plan: TilePlan, title: str, include_pois:
                 return
             index.update(pack_id, status="building", progress=0, error=None)
             conn = create_pack_file(path, pack_id, title, plan)
+            if plan.info:
+                _write_metadata(conn, {"route_plan": json.dumps(plan.info), "overzoom": "1"})
             tiles = plan.tiles or []
             total = max(1, len(tiles) * len(plan.themes))
             done = 0
             stored = 0
+            missing = 0
+            failures_in_a_row = 0
             for z, x, y in tiles:
+                network = False
                 for theme in plan.themes:
-                    try:
-                        data = await fetch_tile_bytes(app, theme, z, x, y)
-                    except UpstreamError:
-                        data = None
+                    if not network and not _upstream_cached(app, theme, z, x, y):
+                        network = True
+                    data = await _fetch_with_retry(app, theme, z, x, y)
                     if data:
                         stored_theme = "light" if theme == "osm" else theme
                         conn.execute(
@@ -344,22 +473,27 @@ async def run_build(app, pack_id: str, plan: TilePlan, title: str, include_pois:
                             (stored_theme, z, x, y, data),
                         )
                         stored += 1
+                        failures_in_a_row = 0
+                    else:
+                        missing += 1
+                        failures_in_a_row += 1
+                        if failures_in_a_row >= FAIL_ABORT_AFTER:
+                            raise RuntimeError("tile server unavailable")
+                        if failures_in_a_row % FAIL_PAUSE_AFTER == 0 and settings.pack_retry_delay_ms:
+                            await asyncio.sleep(15)
                     done += 1
-                    if done % 5 == 0 or done == total:
+                    if done % 10 == 0 or done == total:
                         conn.commit()
                         index.update(pack_id, done_tiles=done, progress=round(done / total * 0.9, 4))
-                    delay = settings.pack_tile_delay_ms
-                    if delay:
-                        await asyncio.sleep(delay / 1000.0)
+                delay = settings.pack_tile_delay_ms
+                if delay and network:
+                    await asyncio.sleep(delay / 1000.0)
             if stored == 0:
                 raise RuntimeError("no tiles downloaded")
+            conn.commit()
             if include_pois:
-                west, south, east, north = plan.bbox
-                try:
-                    pois = await pois_in_bbox(app, south, west, north, east)
-                except UpstreamError:
-                    pois = []
-                for place in pois:
+                index.update(pack_id, progress=0.92)
+                for place in await collect_pois(app, plan, route):
                     conn.execute(
                         """
                         INSERT INTO pois(osm_id, name, category, address, lat, lon)
@@ -375,8 +509,18 @@ async def run_build(app, pack_id: str, plan: TilePlan, title: str, include_pois:
                         ),
                     )
             finish_fts(conn)
-            await attach_routing_graph(app, conn, plan.bbox)
-            _write_metadata(conn, {"status": "ready", "tile_count": str(stored)})
+            index.update(pack_id, progress=0.95)
+            await attach_routing_graph(app, conn, graph_bbox_for(plan, route, settings))
+            if route and route.get("points"):
+                saved = {
+                    "geometry": [[round(lat, 6), round(lon, 6)] for lat, lon in route["points"]],
+                    "maneuver_points": [[round(lat, 6), round(lon, 6)] for lat, lon in (route.get("maneuvers") or [])],
+                }
+                conn.execute(
+                    "INSERT OR REPLACE INTO saved_routes(id, name, json, created_at) VALUES (?, ?, ?, ?)",
+                    ("pack-route", title, json.dumps(saved), int(datetime.now(timezone.utc).timestamp())),
+                )
+            _write_metadata(conn, {"status": "ready", "tile_count": str(stored), "missing_tiles": str(missing)})
             conn.commit()
             conn.close()
             conn = None

@@ -228,6 +228,46 @@ async def search_pois(app, lat: float, lon: float, radius: int, category: str, l
     return places
 
 
+def route_query(points: list[tuple[float, float]], radius: int, categories: tuple[str, ...]) -> str:
+    coords = ",".join(f"{lat:.5f},{lon:.5f}" for lat, lon in points)
+    lines = []
+    for category in categories:
+        for selector in FILTERS[category]:
+            lines.append(f"  node{selector}(around:{radius},{coords});")
+            lines.append(f"  way{selector}(around:{radius},{coords});")
+    return "[out:json][timeout:60];\n(\n" + "\n".join(lines) + "\n);\nout center 1500;"
+
+
+async def pois_along_route(
+    app,
+    points: list[tuple[float, float]],
+    radius: int = 1200,
+    categories: tuple[str, ...] = ("fuel",),
+) -> list[dict[str, Any]]:
+    """Places (fuel stations by default) along a route polyline, for long-trip packs."""
+    if len(points) < 2:
+        return []
+    query = route_query(points, radius, categories).encode("utf-8")
+    try:
+        response = await app.state.client.post(
+            app.state.settings.overpass_url,
+            content=query,
+            headers={"Content-Type": "text/plain; charset=utf-8"},
+            timeout=httpx.Timeout(75.0, connect=10.0),
+        )
+    except httpx.HTTPError as exc:
+        raise UpstreamError(str(exc)) from exc
+    if response.status_code >= 400:
+        raise UpstreamError(f"upstream status {response.status_code}")
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise UpstreamError("upstream returned invalid JSON") from exc
+    if not isinstance(payload, dict):
+        return []
+    return parse_overpass(payload)[:1500]
+
+
 async def pois_in_bbox(app, south: float, west: float, north: float, east: float) -> list[dict[str, Any]]:
     query = bbox_query(south, west, north, east)
     payload = await _get_json(app.state.client, app.state.settings.overpass_url, content=query.encode("utf-8"))

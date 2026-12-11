@@ -121,6 +121,7 @@ def respond(request: httpx.Request, png: bytes = PNG) -> httpx.Response:
 async def running(tmp_path, monkeypatch, handler=None, **env):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("PACK_TILE_DELAY_MS", "0")
+    monkeypatch.setenv("PACK_RETRY_DELAY_MS", "0")
     for key, value in env.items():
         monkeypatch.setenv(key, "" if value is None else str(value))
     log = []

@@ -7,7 +7,7 @@ async def test_health(tmp_path, monkeypatch):
     async with running(tmp_path, monkeypatch) as (client, _app):
         response = await client.get("/health")
         assert response.status_code == 200
-        assert response.json() == {"status": "ok", "version": "1.2.2"}
+        assert response.json() == {"status": "ok", "version": "1.2.3"}
 
 
 async def test_open_when_password_unset(tmp_path, monkeypatch):

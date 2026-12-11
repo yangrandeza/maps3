@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/yangrandeza/Maps3/releases"><img src="https://img.shields.io/badge/version-1.2.2-0A84FF" alt="Version 1.2.2" /></a>
+  <a href="https://github.com/yangrandeza/Maps3/releases"><img src="https://img.shields.io/badge/version-1.2.3-0A84FF" alt="Version 1.2.3" /></a>
   <a href="ios/control"><img src="https://img.shields.io/badge/platform-iOS%209.0%2B%20(armv7)-0F141B" alt="Platform iOS 9.0+ (armv7)" /></a>
   <a href="docker-compose.yml"><img src="https://img.shields.io/badge/server-Docker%20%2F%20FastAPI-0F141B" alt="Server Docker / FastAPI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22C55E" alt="License MIT" /></a>
@@ -26,6 +26,8 @@ The package is laid out for the iPad 3: `armv7`, iOS 9.0–9.3.5, 1024×768, 1 G
 - Route preview before navigation starts, then a 3D heading-up camera (45° pitch) with a navigation arrow puck.
 - Online routing through OSRM. If the network or the server fails, and a pack covers both ends, the iPad computes the route itself.
 - Offline packs: tiles, FTS4 place search, and a compact road graph in one SQLite file.
+- Route packs of any length (1.2.3): a 15 km city hop, Jataí → Brasília (~530 km), or Oiapoque → Chuí (~5,500 km) all download with one tap. The server mixes an overview layer, a continuous highway corridor, and street-level (z14–z15) zones around the origin, the destination, and every maneuver (turns, roundabouts, ramps, exits).
+- Patchy coverage on the road (1.2.3): exact tiles come from packs and the cache first; when a pack only has a lower zoom, the app tries the server for 3.5 s and otherwise overzooms the parent tile, so dead zones never show blank squares. Off-route recalculation tries the server briefly, then an offline pack graph, and never drops the active route.
 - Lucide template icons, a CarPlay-style sidebar, and a trip bar that sits below the map so Apple’s Legal label stays visible.
 - Optional password on the server (`Bearer` or `X-Maps3-Password`). `GET /health` stays open.
 
@@ -36,7 +38,7 @@ Any machine with Docker can host the server.
 ```bash
 docker compose up -d
 curl -s http://127.0.0.1:8080/health
-# {"status":"ok","version":"1.2.2"}
+# {"status":"ok","version":"1.2.3"}
 ```
 
 Copy `.env.example` to `.env` when you want to change a default. Compose reads that file. Leave `MAPS3_PASSWORD` empty for an open server on a private network. Set it before the port is reachable from the internet.
@@ -46,14 +48,17 @@ Copy `.env.example` to `.env` when you want to change a default. Compose reads t
 | `PORT` | `8080` | Host port published by Compose |
 | `MAPS3_PASSWORD` | empty | Optional shared password |
 | `TILE_CACHE_MAX_MB` | `512` | Disk cache under `/data/cache` |
-| `MAX_PACK_TILES` | `6000` | Largest offline pack the VPS will build |
+| `MAX_PACK_TILES` | `12000` | Largest offline pack the VPS will build (all themes). Area packs above it are refused |
+| `ROUTE_PACK_MAX_TILES` | `5000` | Per-theme budget for adaptive route packs (never above `MAX_PACK_TILES`) |
+| `PACK_RETRY_DELAY_MS` | `800` | Base back-off before retrying a failed tile while building a pack |
+| `GRAPH_MAX_SPAN_DEG` | `0.5` | Largest pack span that gets a full offline road graph; longer routes keep a graph around the destination |
 | `PACK_TILE_DELAY_MS` | `250` | Pause between upstream tile downloads |
 | `LIGHT_TILE_URL` | OpenStreetMap | `{z}` `{x}` `{y}` `{s}` template for light tiles |
 | `TOPO_TILE_URL` | OpenTopoMap | Topo tile template |
 | `NOMINATIM_URL` | public Nominatim | Place search |
 | `OVERPASS_URL` | public Overpass | Category search |
 | `OSRM_URL` | public OSRM demo | Driving routes |
-| `TILE_USER_AGENT` | `Maps3/1.2.2 (+https://github.com/yangrandeza/Maps3)` | Sent with tile requests |
+| `TILE_USER_AGENT` | `Maps3/1.2.3 (+https://github.com/yangrandeza/Maps3)` | Sent with tile requests |
 | `DATA_DIR` | `/data` | Cache and packs inside the container |
 
 The process listens on port 8080 inside the container. Compose maps `${PORT:-8080}` on the host to that port. Data lives in the `maps3-data` volume.
@@ -81,7 +86,7 @@ Dark tiles are produced on this server from the light OpenStreetMap tile and cac
 4. Tap **Test connection**. A successful check reads `/health` and confirms the version.
 5. Choose a language if you do not want the system language. Voice prompts follow that choice and stay off until you enable them.
 
-The first launch of 1.2.2 clears an older on-device tile cache so watermarked tiles from earlier builds are not reused. Offline `.maps3pack` files are kept. Settings also has **Clear Map Cache** and **About & Licenses**.
+The first launch of 1.2.2 or newer clears an older on-device tile cache so watermarked tiles from earlier builds are not reused. Offline `.maps3pack` files are kept. Settings also has **Clear Map Cache** and **About & Licenses**.
 
 On the map, a small **© OpenStreetMap contributors** credit stays in the corner.
 
@@ -114,6 +119,21 @@ flowchart LR
 While the server answers, routing always uses OSRM. The on-device router runs only after a network or server failure, and only when an installed pack contains a road graph that covers the origin and the destination. The route preview then shows an **Offline route** badge.
 
 A `.maps3pack` file holds `metadata`, `tiles`, `pois`, an FTS4 `pois_fts` index, `saved_routes`, and an optional `routing_graph` blob.
+
+### Adaptive route packs
+
+Route packs are never refused for size. The app sends `route_points` (up to 2,000 points of the route) and `maneuver_points` (origin, every OSRM step, destination); older clients that send only `route_points` (or `route_geometry`) get maneuvers inferred from sharp heading changes. The planner then picks, per theme and within `ROUTE_PACK_MAX_TILES`:
+
+| Layer | Zooms | Area |
+| --- | --- | --- |
+| Overview | z6 up to the corridor | 3 km around the whole route |
+| Highway corridor | best tier that fits: z11–z15 (trips ≤ 100 km), z11–z14, z11–z13, z10–z12, z10–z11 | 1.5 km each side, continuous |
+| Origin and destination | corridor low zoom to z15 | 4 km radius (city grids, ring roads) |
+| Each maneuver | z14–z15 (plus z13 on long trips) | 1.2 km radius, shrinking to 0.8 / 0.5 / 0.35 km on huge trips |
+
+If even the leanest tier is over budget, the planner keeps both endpoints at full detail and spreads as many maneuvers as fit evenly along the route. Long trips skip the full-bbox Overpass graph query (it would time out); they store a road graph around the destination, fuel stations along the route, and places at both ends. The pack keeps the route geometry and maneuver points in `saved_routes`, and `metadata.route_plan` describes the chosen layers.
+
+Measured with real OSRM routes (light + dark themes): Jataí → Brasília 529 km = 2,594 tiles (~44.5 MB estimate), Oiapoque → Chuí 5,541 km = 9,990 tiles (~171 MB estimate).
 
 ## Building from source
 

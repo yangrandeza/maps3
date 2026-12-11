@@ -30,7 +30,7 @@ A API escuta na porta 8080. Confira:
 
 ```bash
 curl -s http://127.0.0.1:8080/health
-# {"status":"ok","version":"1.2.2"}
+# {"status":"ok","version":"1.2.3"}
 ```
 
 Os ajustes opcionais ficam no `.env` (veja `.env.example`). O Compose lê esse arquivo. Deixe `MAPS3_PASSWORD` vazio para um servidor aberto. Quando houver senha, o cliente envia `Authorization: Bearer <senha>` ou `X-Maps3-Password`. O `GET /health` continua aberto para o healthcheck do contêiner. Os dados ficam no volume `maps3-data` (`/data` dentro do contêiner).
@@ -41,7 +41,10 @@ Os tiles claros e `osm` vêm do OpenStreetMap (`https://tile.openstreetmap.org/{
 | --- | --- | --- |
 | `MAPS3_PASSWORD` | vazio | Senha compartilhada opcional |
 | `TILE_CACHE_MAX_MB` | `512` | Cache em disco em `/data/cache` |
-| `MAX_PACK_TILES` | `6000` | Maior pacote offline que a VPS constrói |
+| `MAX_PACK_TILES` | `12000` | Maior pacote offline que a VPS constrói (todos os temas). Pacotes de área acima disso são recusados |
+| `ROUTE_PACK_MAX_TILES` | `5000` | Orçamento por tema dos pacotes de rota adaptativos (nunca acima de `MAX_PACK_TILES`) |
+| `PACK_RETRY_DELAY_MS` | `800` | Espera base antes de tentar de novo um tile que falhou |
+| `GRAPH_MAX_SPAN_DEG` | `0.5` | Maior extensão com grafo viário completo; rotas longas guardam um grafo em volta do destino |
 | `PACK_TILE_DELAY_MS` | `250` | Pausa entre downloads de tiles |
 | `DATA_DIR` | `/data` | Pasta de cache e pacotes |
 
@@ -70,7 +73,7 @@ iPad  ----  Maps3 (FastAPI)  ----  tiles OpenStreetMap
 | `GET` | `/api/v1/search?q=&lat=&lon=&limit=&lang=` | Lugares: `id`, `name`, `category`, `address`, `lat`, `lon` |
 | `GET` | `/api/v1/pois?lat=&lon=&radius=&category=` | `fuel`, `food`, `tourism`, `health`, `parking` |
 | `POST` | `/api/v1/route` | Rota de carro, geometria e passos traduzidos |
-| `POST` | `/api/v1/packs/estimate` | Contagem de tiles e megabytes, ou 400 acima do limite |
+| `POST` | `/api/v1/packs/estimate` | Contagem de tiles e megabytes (pacotes de área: 400 acima do limite; rotas nunca são recusadas) |
 | `POST` | `/api/v1/packs` | Começa a gerar um `.maps3pack` em segundo plano |
 | `GET` | `/api/v1/packs` | Estado, progresso, tamanho, bbox |
 | `GET` | `/api/v1/packs/{id}/download` | Arquivo com `Content-Length` e `Accept-Ranges` |
@@ -91,7 +94,11 @@ Um corpo de rota:
 
 `lang` aceita os sete códigos da tabela e aliases como `pt`, `zh-CN`, `ja-JP` e `en-US`. A resposta traz `distance_m`, `duration_s`, `geometry` em pares `[lat, lon]` e `steps` com manobra, modificador, rua, distância, duração, instrução e posição.
 
-Uma estimativa ou um pacote usa `bbox` como `[oeste, sul, leste, norte]` ou `route_points` com `corridor_km`, além de `min_zoom`, `max_zoom` e `themes`. Pedidos acima de `MAX_PACK_TILES` são recusados antes de qualquer download, para uma VPS pequena não ficar sem memória.
+Uma estimativa ou um pacote usa `bbox` como `[oeste, sul, leste, norte]` ou `route_points` com `corridor_km`, além de `min_zoom`, `max_zoom` e `themes`. Pacotes de área acima de `MAX_PACK_TILES` são recusados antes de qualquer download, para uma VPS pequena não ficar sem memória.
+
+Pacotes de rota (1.2.3) nunca são recusados, seja qual for a distância (15 km, Jataí → Brasília ~530 km ou Oiapoque → Chuí ~5.500 km). O app manda `route_points` e `maneuver_points` (origem, cada passo do OSRM, destino); sem `maneuver_points`, o servidor deduz as curvas da geometria. O planejador monta: visão geral z6+ ao longo da viagem, corredor contínuo da rodovia no maior nível que cabe (z11–z15 até 100 km, depois z11–z14, z11–z13, z10–z12...), zonas z14–z15 de 4 km na origem e no destino e de 1,2 km em cada manobra (trevo, rotatória, alça, saída). Se nem assim couber, as duas pontas ficam com detalhe total e o máximo de manobras possível é distribuído pela rota. Rotas longas não fazem a consulta Overpass do bbox inteiro: guardam grafo viário em volta do destino, postos ao longo da rota e lugares nas duas pontas.
+
+Medido com rotas reais do OSRM (temas claro + escuro): Jataí → Brasília 529 km = 2.594 tiles (~44,5 MB), Oiapoque → Chuí 5.541 km = 9.990 tiles (~171 MB).
 
 Cada `.maps3pack` é um banco SQLite:
 
@@ -105,7 +112,7 @@ Cada `.maps3pack` é um banco SQLite:
 
 O cliente é Objective-C para iOS 9.0–9.3.5, `armv7`, compilado com Theos. O alvo é o iPad 3 (Wi-Fi + Cellular): tela 1024×768 e 1 GB de RAM.
 
-No mapa, os tiles vêm dos pacotes instalados, depois de `Documents/tile-cache.sqlite` (LRU de 64 MB) e, por último, do servidor. O tema pode seguir o nascer e o pôr do sol na posição do GPS, ou ficar em Claro ou Escuro. Uma barra fixa tem Busca, Postos, Comida, Turismo, Saúde, Estacionar, Favoritos, Mapas offline e Ajustes. Os botões têm pelo menos 60 pontos.
+No mapa, os tiles vêm dos pacotes instalados, depois de `Documents/tile-cache.sqlite` (LRU de 64 MB) e, por último, do servidor. Na estrada, com sinal intermitente: se o pacote só tem um zoom menor naquele trecho, o app tenta o servidor por 3,5 s e, sem resposta, amplia o tile pai do pacote (overzoom), então zonas sem sinal nunca mostram quadrados brancos. Fora da rota, o recálculo tenta o servidor rapidamente, depois o grafo offline de um pacote, e nunca apaga a rota ativa. O tema pode seguir o nascer e o pôr do sol na posição do GPS, ou ficar em Claro ou Escuro. Uma barra fixa tem Busca, Postos, Comida, Turismo, Saúde, Estacionar, Favoritos, Mapas offline e Ajustes. Os botões têm pelo menos 60 pontos.
 
 A navegação desenha a rota, mantém a tela acesa e mostra velocidade, altitude, distância, chegada e a próxima manobra. A mais de 35 metros da linha, o app recalcula quando o servidor responde e, sem rede, mantém a rota salva com um aviso. A voz usa `AVSpeechSynthesizer`, começa desligada e escolhe a etiqueta da tabela acima.
 

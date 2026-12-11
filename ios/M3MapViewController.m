@@ -248,7 +248,7 @@ static const double M3OffRouteMeters = 35.0;
 }
 
 - (void)presentPacks {
-    M3PacksViewController *packs = [[M3PacksViewController alloc] initWithRegion:self.mapView.region routePoints:[self.route sampledPoints:80]];
+    M3PacksViewController *packs = [[M3PacksViewController alloc] initWithRegion:self.mapView.region routePoints:[self.route sampledPoints:2000] maneuverPoints:[self.route maneuverPoints]];
     [self presentController:packs];
 }
 
@@ -559,19 +559,19 @@ static const double M3OffRouteMeters = 35.0;
     if (progress.pathDistance <= M3OffRouteMeters) return;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     if (now - self.lastRecalc < 12) return;
-    if (![[M3APIClient sharedClient] hasServer] || [[M3APIClient sharedClient] tilesPaused]) {
-        [self.hud setBanner:M3Text(@"route.offlineKept")];
-        return;
-    }
-    self.recalcInFlight = YES;
-    self.lastRecalc = now;
-    [self.hud setBanner:M3Text(@"hud.recalculating")];
     double lat = self.route.destLat;
     double lon = self.route.destLon;
     NSString *name = self.route.name;
-    [[M3APIClient sharedClient] routeFromLatitude:self.lastLocation.coordinate.latitude longitude:self.lastLocation.coordinate.longitude toLatitude:lat longitude:lon completion:^(id json, NSError *error) {
+    double fromLat = self.lastLocation.coordinate.latitude;
+    double fromLon = self.lastLocation.coordinate.longitude;
+    self.recalcInFlight = YES;
+    self.lastRecalc = now;
+    // Dead zones: never drop the active route. Try the server briefly, then an offline pack
+    // graph, and otherwise keep guiding on the saved route until coverage comes back.
+    M3Route *active = self.route;
+    void (^adopt)(M3Route *) = ^(M3Route *route) {
         self.recalcInFlight = NO;
-        M3Route *route = [json isKindOfClass:[NSDictionary class]] ? [M3Route routeWithPayload:json name:name destLat:lat destLon:lon] : nil;
+        if (!self.navigating || self.route != active) return;
         if (!route) {
             [self.hud setBanner:M3Text(@"route.offlineKept")];
             return;
@@ -580,6 +580,26 @@ static const double M3OffRouteMeters = 35.0;
         [[M3Database sharedDatabase] setActiveRouteArchive:[route archive]];
         [self.hud setBanner:nil];
         [self updateHUD];
+    };
+    void (^offline)(void) = ^{
+        [M3OfflineRouter routeFromLatitude:fromLat longitude:fromLon toLatitude:lat toLongitude:lon language:M3ResolvedLanguage() completion:^(NSDictionary *payload, NSError *error) {
+            M3Route *route = [payload isKindOfClass:[NSDictionary class]] ? [M3Route routeWithPayload:payload name:name destLat:lat destLon:lon] : nil;
+            adopt(route);
+        }];
+    };
+    if (![[M3APIClient sharedClient] hasServer] || [[M3APIClient sharedClient] tilesPaused]) {
+        [self.hud setBanner:M3Text(@"route.offlineKept")];
+        offline();
+        return;
+    }
+    [self.hud setBanner:M3Text(@"hud.recalculating")];
+    [[M3APIClient sharedClient] routeFromLatitude:fromLat longitude:fromLon toLatitude:lat longitude:lon timeout:10 completion:^(id json, NSError *error) {
+        M3Route *route = [json isKindOfClass:[NSDictionary class]] ? [M3Route routeWithPayload:json name:name destLat:lat destLon:lon] : nil;
+        if (route) {
+            adopt(route);
+            return;
+        }
+        offline();
     }];
 }
 

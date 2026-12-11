@@ -203,6 +203,7 @@ class TilePlan:
     min_zoom: int
     max_zoom: int
     themes: list[str]
+    info: dict | None = None
 
 
 def plan_tiles(
@@ -234,3 +235,133 @@ def plan_tiles(
     if materialize and not over:
         tiles = list(iter_bbox_tiles(west, south, east, north, min_zoom, max_zoom))
     return TilePlan(count, [west, south, east, north], tiles, over, min_zoom, max_zoom, themes)
+
+
+# ---------------------------------------------------------------------------
+# Route-aware helpers (v1.2.3): buffers, disks, and inferred maneuver points.
+# ---------------------------------------------------------------------------
+
+WORLD_M = 40075016.68557849
+
+
+def tile_bounds(zoom: int, x: int, y: int) -> tuple[float, float, float, float]:
+    """Return (west, south, east, north) of a slippy-map tile."""
+    n = float(1 << zoom)
+    west = x / n * 360.0 - 180.0
+    east = (x + 1) / n * 360.0 - 180.0
+    north = math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * y / n))))
+    south = math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * (y + 1) / n))))
+    return west, south, east, north
+
+
+def path_length_m(points: list[tuple[float, float]]) -> float:
+    return sum(haversine_m(a[0], a[1], b[0], b[1]) for a, b in zip(points, points[1:]))
+
+
+def _box_tiles(lat: float, lon: float, radius_m: float, zoom: int, out: set) -> None:
+    dlat = radius_m / 110574.0
+    dlon = radius_m / max(1.0, 111320.0 * math.cos(math.radians(clamp_lat(lat))))
+    x0, y0 = tile_xy(lat + dlat, lon - dlon, zoom)
+    x1, y1 = tile_xy(lat - dlat, lon + dlon, zoom)
+    for x in range(min(x0, x1), max(x0, x1) + 1):
+        for y in range(min(y0, y1), max(y0, y1) + 1):
+            out.add((zoom, x, y))
+
+
+def buffer_tiles(
+    points: list[tuple[float, float]],
+    radius_m: float,
+    zoom: int,
+    limit: int | None = None,
+) -> set[tuple[int, int, int]] | None:
+    """Every tile at 'zoom' within 'radius_m' of the polyline (continuous, no gaps).
+
+    Returns None when the set grows past 'limit'.
+    """
+    tiles: set[tuple[int, int, int]] = set()
+    if not points:
+        return tiles
+    max_abs_lat = min(85.0, max(abs(point[0]) for point in points))
+    tile_m = WORLD_M / float(1 << zoom) * max(0.05, math.cos(math.radians(max_abs_lat)))
+    step = max(20.0, tile_m * 0.45)
+    for lat, lon in densify(points, step):
+        _box_tiles(lat, lon, radius_m, zoom, tiles)
+        if limit is not None and len(tiles) > limit:
+            return None
+    return tiles
+
+
+def disk_tiles(lat: float, lon: float, radius_m: float, zoom: int) -> set[tuple[int, int, int]]:
+    """Tiles at 'zoom' whose area touches a circle of 'radius_m' around (lat, lon)."""
+    box: set[tuple[int, int, int]] = set()
+    _box_tiles(lat, lon, radius_m, zoom, box)
+    out: set[tuple[int, int, int]] = set()
+    for tile in box:
+        west, south, east, north = tile_bounds(*tile)
+        near_lat = min(max(lat, south), north)
+        near_lon = min(max(lon, west), east)
+        if haversine_m(lat, lon, near_lat, near_lon) <= radius_m:
+            out.add(tile)
+    if not out:
+        out.add((zoom, *tile_xy(lat, lon, zoom)))
+    return out
+
+
+def bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dl = math.radians(lon2 - lon1)
+    x = math.sin(dl) * math.cos(p2)
+    y = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
+    return (math.degrees(math.atan2(x, y)) + 360.0) % 360.0
+
+
+def infer_turn_points(
+    points: list[tuple[float, float]],
+    window_m: float = 150.0,
+    min_turn_deg: float = 35.0,
+    spacing_m: float = 350.0,
+    limit: int = 400,
+) -> list[tuple[float, float]]:
+    """Fallback maneuver finder for clients that only send the route geometry.
+
+    Marks vertices where the heading changes sharply (turns, roundabouts, ramps),
+    keeps the strongest one within 'spacing_m', and always adds both endpoints.
+    """
+    count = len(points)
+    if count == 0:
+        return []
+    if count < 3:
+        return [points[0], points[-1]]
+    cum = [0.0]
+    for a, b in zip(points, points[1:]):
+        cum.append(cum[-1] + haversine_m(a[0], a[1], b[0], b[1]))
+    candidates: list[tuple[float, int]] = []
+    back = 0
+    ahead = 1
+    for index in range(1, count - 1):
+        while back < index - 1 and cum[index] - cum[back + 1] >= window_m:
+            back += 1
+        if ahead <= index:
+            ahead = index + 1
+        while ahead < count - 1 and cum[ahead] - cum[index] < window_m:
+            ahead += 1
+        a = points[back]
+        b = points[index]
+        c = points[ahead]
+        if haversine_m(a[0], a[1], b[0], b[1]) < 5 or haversine_m(b[0], b[1], c[0], c[1]) < 5:
+            continue
+        b1 = bearing_deg(a[0], a[1], b[0], b[1])
+        b2 = bearing_deg(b[0], b[1], c[0], c[1])
+        diff = abs((b2 - b1 + 540.0) % 360.0 - 180.0)
+        if diff >= min_turn_deg:
+            candidates.append((diff, index))
+    candidates.sort(reverse=True)
+    chosen: list[int] = []
+    for _diff, index in candidates:
+        if all(abs(cum[index] - cum[other]) >= spacing_m for other in chosen):
+            chosen.append(index)
+            if len(chosen) >= limit:
+                break
+    chosen.sort()
+    return [points[0]] + [points[index] for index in chosen] + [points[-1]]

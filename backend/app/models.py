@@ -23,6 +23,11 @@ class PackIn(BaseModel):
     title: str = "Pack"
     bbox: list[float] | None = None
     route_points: list[list[float]] | None = None
+    # Alias accepted for clients that call the polyline route_geometry.
+    route_geometry: list[list[float]] | None = None
+    # [lat, lon] of every turn, roundabout, ramp, fork and exit (plus origin and destination).
+    # Optional: when absent the server infers turns from the route geometry.
+    maneuver_points: list[list[float]] | None = None
     corridor_km: float = 2
     min_zoom: int = 12
     max_zoom: int = 15

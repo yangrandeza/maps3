@@ -5,4 +5,5 @@
 
 @interface M3PacksViewController : UITableViewController
 - (instancetype)initWithRegion:(MKCoordinateRegion)region routePoints:(NSArray *)routePoints;
+- (instancetype)initWithRegion:(MKCoordinateRegion)region routePoints:(NSArray *)routePoints maneuverPoints:(NSArray *)maneuverPoints;
 @end

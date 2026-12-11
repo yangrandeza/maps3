@@ -65,7 +65,7 @@
 - (NSString *)textForKey:(NSString *)key {
     if ([key isEqualToString:@"about.version"]) {
         NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-        if (!version.length) version = @"1.2.2";
+        if (!version.length) version = @"1.2.3";
         return [NSString stringWithFormat:@"Maps3 v%@", version];
     }
     return M3Text(key);
